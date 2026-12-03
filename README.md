@@ -6,7 +6,8 @@
 
 - Dalamud、其资产和运行时信息改从 Soil 静态分发下载；Dalamud 本体继续执行 MD5 完整性校验。
 - 移除上游的游戏版本门槛与在线可运行性检查，以适配该静态分发的发布节奏。
-- 补齐 DCTraveler 的 `MigrationConfirmOrder` 与 `SetSdoArea` 本地 RPC，供 Core 在游戏启动期提供给兼容插件。
+- 支持 Core 在关闭超域旅行的情况下登录和启动游戏。
+- 回移补丁校验、安装队列和下载取消修复，并在修复游戏时保留盛趣 V3 启动器文件。
 
 其余代码、原始许可证与免责声明沿用上游。macOS 的 Wine 11、DXMT 和发布说明见 [XIVLauncher.Core 的 README](https://github.com/rika-ffxiv/XIVLauncher.Core#readme)。
 

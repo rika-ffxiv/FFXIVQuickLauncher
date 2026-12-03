@@ -3,7 +3,6 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Threading;
-using System.Threading.Tasks;
 using Serilog;
 using XIVLauncher.Common.PatcherIpc;
 using XIVLauncher.Common.Patching.Rpc;
@@ -19,7 +18,8 @@ public class RemotePatchInstaller
     private readonly Thread patcherThread;
     private readonly CancellationTokenSource patcherCancelToken = new();
 
-    public bool IsDone { get; private set; }
+    private volatile bool isDone;
+    public bool IsDone => this.isDone;
 
     public bool IsFailed { get; private set; }
 
@@ -52,7 +52,7 @@ public class RemotePatchInstaller
     {
         try
         {
-            while (!this.patcherCancelToken.IsCancellationRequested)
+            while (!this.patcherCancelToken.IsCancellationRequested || this.HasQueuedInstalls)
             {
                 if (!RunInstallQueue())
                 {
@@ -66,10 +66,15 @@ public class RemotePatchInstaller
         catch (Exception ex)
         {
             Log.Error(ex, "[PATCHER] RemotePatchInstaller loop encountered an error");
+            IsFailed = true;
             this.rpc.SendMessage(new PatcherIpcEnvelope
             {
                 OpCode = PatcherIpcOpCode.InstallFailed
             });
+        }
+        finally
+        {
+            this.isDone = true;
         }
     }
 
@@ -78,11 +83,7 @@ public class RemotePatchInstaller
         switch (envelope.OpCode)
         {
             case PatcherIpcOpCode.Bye:
-                Task.Run(() =>
-                {
-                    Thread.Sleep(3000);
-                    IsDone = true;
-                });
+                this.patcherCancelToken.Cancel();
                 break;
 
             case PatcherIpcOpCode.StartInstall:
@@ -114,17 +115,14 @@ public class RemotePatchInstaller
 
     private bool RunInstallQueue()
     {
-        if (this.queuedInstalls.TryDequeue(out var installData))
+        if (this.queuedInstalls.TryPeek(out var installData))
         {
-            // Ensure that subdirs exist
-            if (!installData.GameDirectory.Exists)
-                installData.GameDirectory.Create();
-
-            installData.GameDirectory.CreateSubdirectory("game");
-            installData.GameDirectory.CreateSubdirectory("boot");
-
             try
             {
+                installData.GameDirectory.Create();
+                installData.GameDirectory.CreateSubdirectory("game");
+                installData.GameDirectory.CreateSubdirectory("boot");
+
                 InstallPatch(installData.PatchFile.FullName,
                     Path.Combine(installData.GameDirectory.FullName,
                         installData.Repo == Repository.Boot ? "boot" : "game"));
@@ -167,6 +165,10 @@ public class RemotePatchInstaller
                 });
 
                 return false;
+            }
+            finally
+            {
+                this.queuedInstalls.TryDequeue(out _);
             }
         }
 

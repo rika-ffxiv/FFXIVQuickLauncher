@@ -145,6 +145,7 @@ namespace XIVLauncher.Common.Game.Patch
                     Task.Run(RunDownloadQueue, _cancelTokenSource.Token),
                     Task.Run(RunApplyQueue, _cancelTokenSource.Token),
                 }).ConfigureAwait(false);
+                _cancelTokenSource.Token.ThrowIfCancellationRequested();
             }
             finally
             {
@@ -297,38 +298,41 @@ namespace XIVLauncher.Common.Game.Patch
 
             DownloadServices[index] = acquisition;
 
+            if (_cancelTokenSource.IsCancellationRequested)
+                return;
+
             await acquisition.StartDownloadAsync(realUrl, outFile);
         }
 
         public void CancelAllDownloads()
         {
-            foreach (var downloadService in DownloadServices)
-            {
-                if (downloadService == null)
-                    continue;
+            _cancelTokenSource.Cancel();
+            var cancellations = DownloadServices
+                .Where(downloadService => downloadService != null)
+                .Select(downloadService => Task.Run(downloadService.CancelAsync))
+                .ToArray();
 
-                try
-                {
-                    Task.Run(async () =>
-                    {
-                        await downloadService.CancelAsync();
-                    }, new CancellationTokenSource(5000).Token).GetAwaiter().GetResult();
-                    Thread.Sleep(200);
-                }
-                catch (Exception ex)
-                {
-                    Log.Error(ex, "Could not cancel download.");
-                }
+            try
+            {
+                if (!Task.WaitAll(cancellations, TimeSpan.FromSeconds(10)))
+                    Log.Warning("Timed out cancelling downloads.");
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Could not cancel downloads.");
             }
         }
 
         private void RunDownloadQueue()
         {
-            while (Downloads.Any(x => x.State == PatchState.Nothing))
+            while (!_cancelTokenSource.IsCancellationRequested && Downloads.Any(x => x.State == PatchState.Nothing))
             {
                 Thread.Sleep(500);
                 for (var i = 0; i < MAX_DOWNLOADS_AT_ONCE; i++)
                 {
+                    if (_cancelTokenSource.IsCancellationRequested)
+                        return;
+
                     if (Slots[i] != SlotState.Done)
                         continue;
 
@@ -383,9 +387,11 @@ namespace XIVLauncher.Common.Game.Patch
 
         private void RunApplyQueue()
         {
-            while (CurrentInstallIndex < Downloads.Count)
+            while (!_cancelTokenSource.IsCancellationRequested && CurrentInstallIndex < Downloads.Count)
             {
                 Thread.Sleep(500);
+                if (_cancelTokenSource.IsCancellationRequested)
+                    return;
 
                 var toInstall = Downloads[CurrentInstallIndex];
 
@@ -400,10 +406,8 @@ namespace XIVLauncher.Common.Game.Patch
 
                 this.installer.StartInstall(this.gamePath, GetPatchFile(toInstall.Patch), toInstall.Patch);
 
-                while (this.installer.State != PatchInstaller.InstallerState.Ready)
-                {
-                    Thread.Yield();
-                }
+                while (this.installer.State == PatchInstaller.InstallerState.Busy)
+                    Thread.Sleep(100);
 
                 // TODO need to handle this better
                 if (this.installer.State == PatchInstaller.InstallerState.Failed)
@@ -417,8 +421,11 @@ namespace XIVLauncher.Common.Game.Patch
                 CurrentInstallIndex++;
             }
 
-            Log.Information("PATCHING finish");
-            this.installer.FinishInstall(this.gamePath);
+            if (!_cancelTokenSource.IsCancellationRequested)
+            {
+                Log.Information("PATCHING finish");
+                this.installer.FinishInstall(this.gamePath);
+            }
         }
 
         private enum HashCheckResult
@@ -429,6 +436,7 @@ namespace XIVLauncher.Common.Game.Patch
             CannotParse,
             CrcMismatch,
             UnknownHashType,
+            BadHashList,
         }
 
         private static HashCheckResult CheckPatchValidity(PatchListEntry patchListEntry, FileInfo path)
@@ -472,23 +480,24 @@ namespace XIVLauncher.Common.Game.Patch
                 return HashCheckResult.BadLength;
             }
 
-            var parts = (int) Math.Ceiling((double) patchListEntry.Length / patchListEntry.HashBlockSize);
-            var block = new byte[patchListEntry.HashBlockSize];
+            if (patchListEntry.HashBlockSize is <= 0 or > int.MaxValue || patchListEntry.Hashes == null)
+                return HashCheckResult.BadHashList;
 
-            for (var i = 0; i < parts; i++)
+            var blockSize = (int)patchListEntry.HashBlockSize;
+            var parts = (long)Math.Ceiling((double)patchListEntry.Length / blockSize);
+            if (patchListEntry.Hashes.Length != parts)
+                return HashCheckResult.BadHashList;
+
+            var block = new byte[(int)Math.Min(blockSize, stream.Length)];
+
+            for (var i = 0; i < patchListEntry.Hashes.Length; i++)
             {
-                var read = stream.Read(block, 0, (int) patchListEntry.HashBlockSize);
+                var expected = (int)Math.Min(blockSize, patchListEntry.Length - (long)i * blockSize);
+                var read = stream.ReadAtLeast(block, expected, throwOnEndOfStream: false);
+                if (read != expected)
+                    return HashCheckResult.BadLength;
 
-                if (read < patchListEntry.HashBlockSize)
-                {
-                    var trimmedBlock = new byte[read];
-                    Array.Copy(block, 0, trimmedBlock, 0, read);
-                    block = trimmedBlock;
-                }
-
-                using var sha1 = new SHA1Managed();
-
-                var hash = sha1.ComputeHash(block);
+                var hash = SHA1.HashData(block.AsSpan(0, read));
                 var sb = new StringBuilder(hash.Length * 2);
 
                 foreach (var b in hash)

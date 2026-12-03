@@ -92,7 +92,7 @@ namespace XIVLauncher.Common.Game
             };
         }
 
-        public async Task<LoginResult> LoginBySdoStatic(string account, string password, DcTraveler dcTraveler)
+        public async Task<LoginResult> LoginBySdoStatic(string account, string password, DcTraveler? dcTraveler = null)
         {
             var guid = await this.GetGuid();
             var macAddress = SdoUtils.GetMacAddress();
@@ -143,7 +143,7 @@ namespace XIVLauncher.Common.Game
             };
         }
 
-        public async Task<LoginResult> LoginByWeGameToken(string account, string token, bool autoLogin, DcTraveler dcTraveler)
+        public async Task<LoginResult> LoginByWeGameToken(string account, string token, bool autoLogin, DcTraveler? dcTraveler = null)
         {
             var guid = await this.GetGuid();
             var (sndaId, tgt, autoLoginSessionKey) = await ThirdPartyLogin(account, token, autoLogin, AutoLoginKeepDays);
@@ -171,7 +171,7 @@ namespace XIVLauncher.Common.Game
             };
         }
 
-        public async Task<LoginResult> LoginByScanQrCode(bool autoLogin, CancellationTokenSource cts, Action<byte[]> showQrCode, DcTraveler dcTraveler)
+        public async Task<LoginResult> LoginByScanQrCode(bool autoLogin, CancellationTokenSource cts, Action<byte[]> showQrCode, DcTraveler? dcTraveler = null)
         {
             var guid = await this.GetGuid();
             // Wait for Scan QrCode
@@ -218,7 +218,7 @@ namespace XIVLauncher.Common.Game
             };
         }
 
-        public async Task<LoginResult> LoginBySlide(string account, bool autoLogin, CancellationTokenSource cts, Action<string> showVerificationCode, DcTraveler dcTraveler)
+        public async Task<LoginResult> LoginBySlide(string account, bool autoLogin, CancellationTokenSource cts, Action<string> showVerificationCode, DcTraveler? dcTraveler = null)
         {
             var guid = await this.GetGuid();
             // Wait for Slide
@@ -250,7 +250,7 @@ namespace XIVLauncher.Common.Game
             };
         }
 
-        public async Task<LoginResult> LoginBySessionKey(string account, string autoLoginSessionKey, DcTraveler dcTraveler)
+        public async Task<LoginResult> LoginBySessionKey(string account, string autoLoginSessionKey, DcTraveler? dcTraveler = null)
         {
             var guid = await this.GetGuid();
             //快速登录,刷新SessionKey
@@ -710,7 +710,7 @@ namespace XIVLauncher.Common.Game
             }
         }
 
-        public Process? LaunchGameSdo(IGameRunner runner, string sessionId, string sndaId, int dcTravelPort, string areaId, string lobbyHost, string gmHost, string dbHost, string areasInfo,
+        public Process? LaunchGameSdo(IGameRunner runner, string sessionId, string sndaId, int? dcTravelPort, string areaId, string lobbyHost, string gmHost, string dbHost, string? areasInfo,
                                       string additionalArguments, DirectoryInfo gamePath, bool encryptArguments, DpiAwareness dpiAwareness)
         {
             Log.Information(
@@ -729,9 +729,12 @@ namespace XIVLauncher.Common.Game
                                   .Append("resetConfig", "0")
                                   .Append("DEV.MaxEntitledExpansionID", "1")
                                   .Append("DEV.TestSID", sessionId)
-                                  .Append("XL.SndaId", sndaId)
-                                  .Append("XL.LobbyHosts", $"{areasInfo}")
-                                  .Append("XL.DcTraveler", $"{dcTravelPort}");
+                                  .Append("XL.SndaId", sndaId);
+            if (areasInfo != null)
+                argumentBuilder.Append("XL.LobbyHosts", areasInfo);
+            if (dcTravelPort.HasValue)
+                argumentBuilder.Append("XL.DcTraveler", $"{dcTravelPort.Value}");
+
             // This is a bit of a hack; ideally additionalArguments would be a dictionary or some KeyValue structure
             if (!string.IsNullOrEmpty(additionalArguments))
             {

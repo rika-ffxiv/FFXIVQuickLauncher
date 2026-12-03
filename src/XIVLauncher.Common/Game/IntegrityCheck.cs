@@ -57,6 +57,9 @@ namespace XIVLauncher.Common.Game
 
             foreach (var hashEntry in remoteIntegrity.Hashes)
             {
+                if (string.Equals(hashEntry.Key, @"\game\LocalVersion3.xml", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 if (onlyIndex && (!hashEntry.Key.EndsWith(".index", StringComparison.Ordinal) && !hashEntry.Key.EndsWith(".index2", StringComparison.Ordinal)))
                     continue;
 
@@ -71,6 +74,7 @@ namespace XIVLauncher.Common.Game
                 else
                 {
                     report += $"Missing: {hashEntry.Key}\n";
+                    failed = true;
                 }
             }
 

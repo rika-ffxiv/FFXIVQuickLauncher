@@ -19,6 +19,11 @@ namespace XIVLauncher.Common.Game.Patch.Acquisition.Aria
         private static AriaManager manager;
         private static long maxDownloadSpeed;
 
+        private readonly object downloadLock = new();
+        private AriaManager? downloadManager;
+        private string? downloadId;
+        private volatile bool cancelled;
+
         public static async Task InitializeAsync(long maxDownloadSpeed, FileInfo logFile)
         {
             AriaHttpPatchAcquisition.maxDownloadSpeed = maxDownloadSpeed;
@@ -116,7 +121,7 @@ namespace XIVLauncher.Common.Game.Patch.Acquisition.Aria
             {
                 try
                 {
-                    await manager.Shutdown();
+                    await manager.Shutdown().WaitAsync(TimeSpan.FromSeconds(5));
                 }
                 catch (Exception)
                 {
@@ -132,7 +137,11 @@ namespace XIVLauncher.Common.Game.Patch.Acquisition.Aria
 
         public override async Task StartDownloadAsync(string url, FileInfo outFile)
         {
-            await manager.AddUri(new List<string>()
+            if (this.cancelled)
+                return;
+
+            var client = manager;
+            await client.AddUri(new List<string>()
             {
                 url
             }, new Dictionary<string, string>()
@@ -149,22 +158,43 @@ namespace XIVLauncher.Common.Game.Patch.Acquisition.Aria
             {
                 if (t.IsFaulted || t.IsCanceled)
                 {
+                    if (this.cancelled)
+                        return;
+
                     Log.Error(t.Exception, $"[ARIA] Could not send download RPC for {url}");
                     OnComplete(AcquisitionResult.Error);
                     return;
                 }
 
                 var gid = t.Result;
+                bool cancelledBeforeRegistration;
+                lock (this.downloadLock)
+                {
+                    cancelledBeforeRegistration = this.cancelled;
+                    if (!cancelledBeforeRegistration)
+                    {
+                        this.downloadManager = client;
+                        this.downloadId = gid;
+                    }
+                }
+
+                if (cancelledBeforeRegistration)
+                {
+                    _ = PauseDownloadAsync(client, gid);
+                    return;
+                }
 
                 Log.Verbose($"[ARIA] GID# {gid} for {url}");
 
-                var _ = Task.Run(async () =>
+                _ = Task.Run(async () =>
                 {
-                    while (true)
+                    while (!this.cancelled)
                     {
                         try
                         {
-                            var status = await manager.GetStatus(gid);
+                            var status = await client.GetStatus(gid);
+                            if (this.cancelled)
+                                return;
 
                             if (status.Status == "complete")
                             {
@@ -201,7 +231,7 @@ namespace XIVLauncher.Common.Game.Patch.Acquisition.Aria
                             Log.Error(ex, $"[ARIA] Failed to get status for GID# {gid} ({url})");
                         }
 
-                        Thread.Sleep(500);
+                        await Task.Delay(500);
                     }
                 });
             });
@@ -209,7 +239,29 @@ namespace XIVLauncher.Common.Game.Patch.Acquisition.Aria
 
         public override async Task CancelAsync()
         {
-            await manager.PauseAllTasks();
+            AriaManager? client;
+            string? gid;
+            lock (this.downloadLock)
+            {
+                this.cancelled = true;
+                client = this.downloadManager;
+                gid = this.downloadId;
+            }
+
+            if (client != null && gid != null)
+                await PauseDownloadAsync(client, gid);
+        }
+
+        private static async Task PauseDownloadAsync(AriaManager client, string gid)
+        {
+            try
+            {
+                await client.PauseTask(gid);
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "[ARIA] Could not pause GID {Gid}", gid);
+            }
         }
     }
 }
