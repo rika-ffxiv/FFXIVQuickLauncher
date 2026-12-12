@@ -14,6 +14,7 @@ public static class ServerAddress
     public const string SoilDalamudAssetAddress = SoilDalamudAddress + "/assets";
     public const string SoilDalamudAssetVersionUrl = SoilDalamudAssetAddress + "/RELEASE";
 
-    // Dalamud 运行时版本信息 (GitHub 反代加速)
-    public const string SoilDalamudRuntimeInfoUrl = "https://gh.atmoomen.top/https://raw.githubusercontent.com/Dalamud-DailyRoutines/XLCNSoilAssets/master/runtimeInfo";
+    // Matches XIVLauncherCN (Soil) RuntimeInfos.RUNTIME_VERSION.
+    public const string SoilDalamudRuntimeVersion = "10.0.1";
+    public const string SoilPluginMasterUrl = "https://plugins.atmoomen.top/pluginmaster.json";
 }

@@ -156,9 +156,8 @@ namespace XIVLauncher.Common.Dalamud
 
             Log.Information("[DUPDATE] 获取到发行版本: {Version}", version);
 
-            var runtimeVersion = (await client.GetStringAsync(ServerAddress.SoilDalamudRuntimeInfoUrl).ConfigureAwait(false)).Trim();
-
-            Log.Information("[DUPDATE] 获取到远端 Dalamud 运行时版本: {0}", runtimeVersion);
+            var runtimeVersion = ServerAddress.SoilDalamudRuntimeVersion;
+            Log.Information("[DUPDATE] Using Soil .NET runtime {RuntimeVersion}", runtimeVersion);
 
             // 远端 hashes.json 的 MD5, 用于校验本地缓存是否最新
             var hashesUrl = $"{ServerAddress.SoilDalamudAddress}/{version}/hashes.json";
